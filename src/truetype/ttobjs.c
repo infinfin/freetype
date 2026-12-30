@@ -911,6 +911,10 @@
       }
     }
 
+    // https://github.com/m13253/FaithType
+    fit = FALSE;
+    symmetric = TRUE;
+
     if ( symmetric_smoothing )
       *symmetric_smoothing = symmetric;
 

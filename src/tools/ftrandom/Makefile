@@ -33,6 +33,7 @@ LIBS = -lm \
        -lpng \
        -lbz2 \
        -lharfbuzz
+#       /_user/_I/_cosmic/_share/zeno/target/release/libzeno.a
 
 all: $(OBJ_DIR)/ftrandom
 

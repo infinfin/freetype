@@ -904,6 +904,23 @@
   }
 #endif /* GRID_FIT_METRICS */
 
+#include <stdlib.h>
+FT_Int getenv_int(FT_Byte* name, FT_Int defval) {
+  FT_Byte* x = getenv(name);
+  if (x != NULL) return atoi(x);
+  return defval;
+}
+FT_Int _embolden_x = 0;
+FT_Int _embolden_y = 0;
+
+// typedef struct FT_Vector_ {
+//   signed long x;
+//   signed long y;
+// } FT_Vector;
+
+void zeno_embolden(unsigned short n_contours, unsigned short n_points, 
+    unsigned short* contours, FT_Vector *points, unsigned char* tags,
+    FT_Pos x_strength, FT_Pos y_strength);
 
   /* documentation is in freetype.h */
 
@@ -1037,6 +1054,8 @@
     }
 #endif
 
+    autohint = FALSE;
+
     if ( autohint )
     {
       FT_AutoHinter_Interface  hinting;
@@ -1110,6 +1129,85 @@
             slot,
             FT_BOOL( load_flags & FT_LOAD_VERTICAL_LAYOUT ) );
 #endif
+      }
+    }
+
+    // probably Chinese character?
+    // FT_Bool skip_embolden = slot->linearHoriAdvance == slot->linearVertAdvance
+    //     && slot->metrics.horiAdvance == slot->metrics.vertAdvance;
+    FT_Bool skip_embolden = strstr(slot->face->family_name, "PingFang") != NULL;
+    // equal_aspect = 0;
+    // https://x.com/pcwalton/status/918991457532354560
+    // https://github.com/servo/pathfinder/blob/main/content/src/effects.rs#L29-L40
+    // pub static STEM_DARKENING_FACTORS: [f32; 2] = [0.0121, 0.0121 * 1.25];
+    if ( 1 && !skip_embolden && slot->metrics.width > 0 && slot->metrics.height > 0 
+        && slot->face->glyph->format == FT_GLYPH_FORMAT_OUTLINE ) {
+      FT_Size size = slot->face->size;
+
+      // if (1)
+      // printf("ppem=%d:%d scale=%d:%d m=%d:%d adv=%d:%d ladv=%d:%d madv=%d:%d mwh=%d:%d\n",
+      //   size->metrics.x_ppem, size->metrics.y_ppem, 
+      //   size->metrics.x_scale, size->metrics.y_scale, 
+      //   size->metrics.max_advance, size->metrics.height, 
+      //   slot->advance.x, slot->advance.y, 
+      //   slot->linearHoriAdvance, slot->linearVertAdvance,
+      //   slot->metrics.horiAdvance, slot->metrics.vertAdvance, 
+      //   slot->metrics.width, slot->metrics.height
+      // );
+
+      /* see ftsync.c */
+      /* in a 16-point font, 1 EM is 16 points wide and 16 points high. */
+      /* If metrics.x_ppem evaluates to 24, it means that the horizontal width of the font's bounding EM square has been scaled to exactly 24 device pixels on the screen. */
+      // xstr = (FT_Pos)size->metrics.x_ppem * 64 * 12100 / 1000000;
+      // ystr = (FT_Pos)size->metrics.y_ppem * 64 * 15125 / 1000000; // 0.0121 * 1.25 = 0.015125
+      // xstr = (FT_Pos)size->metrics.x_ppem * 64 * 12100 / 1000000 / 2;
+      // ystr = (FT_Pos)size->metrics.y_ppem * 64 * 15125 / 1000000 / 2;
+
+      if (_embolden_x == 0) {
+        _embolden_x = getenv_int("_FREETYPE_EMBOLDEN_X", 12100 / 2);
+        _embolden_y = getenv_int("_FREETYPE_EMBOLDEN_Y", 15125 / 2);
+      }
+
+      // int divide int results in int
+      FT_Pos xstr = (FT_Pos)size->metrics.x_ppem * 64 * _embolden_x / 1000000;
+      FT_Pos ystr = (FT_Pos)size->metrics.y_ppem * 64 * _embolden_y / 1000000;
+      // printf("embolden: (%d %d) (%d %d) (%d %d)\n", xstr, ystr, size->metrics.x_ppem, size->metrics.y_ppem, _embolden_x, _embolden_y);
+
+      FT_Outline* outline = &slot->outline;
+      //FT_Outline_Embolden( outline, 16 );
+      //FT_Outline_EmboldenXY( outline, 16, 8 );
+      //FT_Outline_EmboldenXY( outline, 12, 6 );
+      //FT_Outline_EmboldenXY( outline, 8, 4 );
+      if (0)
+      FT_Outline_EmboldenXY( outline, xstr, ystr );
+      else
+      zeno_embolden(outline->n_contours, outline->n_points, 
+        outline->contours, outline->points, outline->tags, xstr, ystr);
+
+      // goto Load_Ok;
+      
+      // FT_Pos x_add = 2 * 64 * _embolden_x / 1000000;
+      // FT_Pos y_add = 2 * 64 * _embolden_y / 1000000;
+      FT_Pos x_add = 2 * xstr;
+      FT_Pos y_add = 2 * ystr;
+
+      // The original design advance
+      // if (slot->linearHoriAdvance > 0)  slot->linearHoriAdvance += x_add;
+      // if (slot->linearVertAdvance > 0)  slot->linearVertAdvance += y_add;
+      if (slot->metrics.width > 0)      slot->metrics.width  += x_add;
+      if (slot->metrics.height > 0)     slot->metrics.height += y_add;
+
+      if ( load_flags & FT_LOAD_VERTICAL_LAYOUT )
+      {
+        // slot->metrics.vertAdvance += slot->metrics.vertAdvance * 15125 / 1000000;
+        // slot->metrics.vertAdvance += slot->metrics.vertAdvance * _embolden_y / 1000000;
+        slot->metrics.vertAdvance += y_add;
+      }
+      else
+      {
+        // slot->metrics.horiAdvance += slot->metrics.horiAdvance * 12100 / 1000000;
+        // slot->metrics.horiAdvance += slot->metrics.horiAdvance * _embolden_x / 1000000;
+        slot->metrics.horiAdvance += x_add;
       }
     }
 
@@ -4764,6 +4862,120 @@
     return error;
   }
 
+  /*
+  static int _dec_move_to( const FT_Vector  *to, void *user ) {
+    char *str = (FT_Char *)user;
+    // if (strlen(str)) sprintf(str + strlen(str), "Z ");
+    sprintf(str + strlen(str), "M %ld,%ld ", to->x, -to->y);
+    return 0;
+  }
+
+  static int _dec_line_to( const FT_Vector  *to, void *user ) {
+    char *str = (FT_Char *)user;
+    sprintf(str + strlen(str), "L %ld,%ld ", to->x, -to->y);
+    return 0;
+  }
+
+  static int _dec_conic_to( const FT_Vector  *control, const FT_Vector  *to, void *user ) {
+    char *str = (FT_Char *)user;
+    sprintf(str + strlen(str), "Q %ld,%ld %ld,%ld ", control->x, -control->y, to->x, -to->y);
+    return 0;
+  }
+
+  static int _dec_cubic_to( const FT_Vector  *control1, const FT_Vector  *control2, const FT_Vector  *to, void *user ) {
+    char *str = (FT_Char *)user;
+    sprintf(str + strlen(str), "C %ld,%ld %ld,%ld %ld,%ld ", 
+      control1->x, -control1->y, control2->x, -control2->y, to->x, -to->y);
+    return 0;
+  }
+  */
+
+typedef struct {
+  FT_Byte *buf;
+  size_t len;
+} DynStr;
+
+FT_Byte* ensure_dynstr(DynStr *str) {
+  if (str->len == 0) {
+    // init
+    str->len = 1024;
+    str->buf = malloc(str->len);
+    str->buf[0] = '\0';
+  } else if (str->len - strlen(str->buf) < 512) {
+    // alloc new buf
+    size_t n = strlen(str->buf) + 1024;
+    FT_Byte *buf = malloc(n);
+    // copy to new buf
+    memcpy(buf, str->buf, strlen(str->buf)+1); // including ending '\0' appended by sprintf()
+    free(str->buf);
+    // assign
+    str->buf = buf;
+    str->len = n;
+  }
+  return str->buf;
+}
+
+  static float _f32(FT_Pos x) {
+    return ((float) x) / 64.0;
+  }
+
+  static int _dec_move_to( const FT_Vector  *to, void *user ) {
+    FT_Byte *str = ensure_dynstr((DynStr *)user);
+    // if (strlen(str)) sprintf(str + strlen(str), "Z ");
+    sprintf(str + strlen(str), "M %f,%f ", _f32(to->x), _f32(to->y));
+    return 0;
+  }
+
+  static int _dec_line_to( const FT_Vector  *to, void *user ) {
+    FT_Byte *str = ensure_dynstr((DynStr *)user);
+    sprintf(str + strlen(str), "L %f,%f ", _f32(to->x), _f32(to->y));
+    return 0;
+  }
+
+  static int _dec_conic_to( const FT_Vector  *ct, const FT_Vector  *to, void *user ) {
+    FT_Byte *str = ensure_dynstr((DynStr *)user);
+    sprintf(str + strlen(str), "Q %f,%f %f,%f ", _f32(ct->x), _f32(ct->y), _f32(to->x), _f32(to->y));
+    return 0;
+  }
+
+  static int _dec_cubic_to( const FT_Vector  *ct1, const FT_Vector  *ct2, const FT_Vector  *to, void *user ) {
+    FT_Byte *str = ensure_dynstr((DynStr *)user);
+    sprintf(str + strlen(str), "C %f,%f %f,%f %f,%f ", 
+      _f32(ct1->x), _f32(ct1->y), _f32(ct2->x), _f32(ct2->y), _f32(to->x), _f32(to->y));
+    return 0;
+  }
+
+  static int _dec_close(void *user) {
+    FT_Byte *str = ensure_dynstr((DynStr *)user);
+    sprintf(str + strlen(str), "Z ");
+    return 0;
+  }
+
+  static FT_Outline_Funcs _dec_funcs =
+  {
+    _dec_move_to,
+    _dec_line_to,
+    _dec_conic_to,
+    _dec_cubic_to,
+    0, 0          /* No shift, no delta */
+  };
+
+typedef struct {
+    FT_Int32 left;
+    FT_Int32 top;
+    FT_UInt32 width;
+    FT_UInt32 height;
+    FT_Byte *data;
+    size_t data_len;
+    size_t data_cap;
+} Image;
+
+// rust function declarations
+Image zeno_render_path(const FT_Char *c_path, FT_Int32 mode, 
+                       FT_UInt32 width, FT_UInt32 height,
+                       // FT_Int32 left, FT_Int32 top,
+                       float offset_x, float offset_y);
+void zeno_free_data(FT_Byte *data, size_t len, size_t cap);
 
   FT_BASE_DEF( FT_Error )
   FT_Render_Glyph_Internal( FT_Library      library,
@@ -4859,7 +5071,353 @@
     else
       renderer = FT_Lookup_Renderer( library, slot->format, &node );
 
+    if (1 && renderer != NULL && slot->format == FT_GLYPH_FORMAT_OUTLINE) {
+      // see ft_smooth_renderer_class ft_smooth_render ft_smooth_init
+      FT_Bitmap*  bitmap = &slot->bitmap;
+      FT_Memory   memory = renderer->root.memory;
+      FT_Outline* outline = &slot->outline;
+      FT_Pos      x_shift = 0;
+      FT_Pos      y_shift = 0;
+      char        err = ' ';
+
+      // if (outline->n_contours == 0) goto Exit;
+      // if (outline->n_contours == 0) return error;
+
+      if (0) {
+      printf("outline: contours=%d points=%d\n", outline->n_contours, outline->n_points);
+      FT_Int last = -1;
+      for ( FT_Int k = 0; k < outline->n_contours; k++ ) {
+        FT_Int first = last + 1;
+        last = outline->contours[k];
+        if (last < first) continue;
+
+        FT_Int i = first;
+        for (; i <= last; i++) {
+          // FT_Vector v_start = outline->points[i];
+          // 1: ON, 2: CU, 0: CO
+          // printf("%d ", outline->tags[i]);
+          FT_Int tag = FT_CURVE_TAG(outline->tags[i]);
+          if (tag == FT_CURVE_TAG_ON) printf("ON ");
+          else if (tag == FT_CURVE_TAG_CONIC) printf("CO ");
+          else if (tag == FT_CURVE_TAG_CUBIC) printf("CU ");
+        }
+        printf("%d\n", i);
+      }
+      }
+
+      if ( render_mode != FT_RENDER_MODE_NORMAL &&
+           render_mode != FT_RENDER_MODE_LIGHT  &&
+           render_mode != FT_RENDER_MODE_LCD    &&
+           render_mode != FT_RENDER_MODE_LCD_V ) {
+        err = 'm';
+        goto Exit;
+      }
+
+      /* release old bitmap buffer */
+      if ( slot->internal->flags & FT_GLYPH_OWN_BITMAP ) {
+        FT_FREE( bitmap->buffer );
+        slot->internal->flags &= ~FT_GLYPH_OWN_BITMAP;
+      }
+
+      if ( ft_glyphslot_preset_bitmap( slot, render_mode, NULL ) ) {
+        err = 'p';
+        goto Exit;
+      }
+
+      if ( !bitmap->rows || !bitmap->pitch ) {
+        err = 's';
+        goto Ok;
+      }
+
+      // translate
+      if (1) {
+        x_shift = 64 * -slot->bitmap_left;
+        y_shift = 64 * -slot->bitmap_top;
+        if ( bitmap->pixel_mode == FT_PIXEL_MODE_LCD_V )
+          y_shift += 64 * (FT_Int)bitmap->rows / 3;
+        else
+          y_shift += 64 * (FT_Int)bitmap->rows;
+
+        // x_shift = -2;
+
+        /* translate outline to render it into the bitmap */
+        if ( x_shift || y_shift )
+          FT_Outline_Translate( outline, x_shift, y_shift );
+      }
+
+      // http://www.lagom.nl/lcd-test/subpixel.php
+      // https://screenresolutionchecker.com/monitor-pixel-grid-subpixel-test
+      int subpixel_hori_3x = 1 && render_mode == FT_RENDER_MODE_LCD;
+      int subpixel_vert_3x = render_mode == FT_RENDER_MODE_LCD_V;
+
+      if (subpixel_hori_3x || subpixel_vert_3x) {
+        // 3x horizentally scale 
+        FT_Vector* vec = outline->points;
+        for (FT_UShort n = 0; n < outline->n_points; n++ ) {
+          if (subpixel_hori_3x)
+            vec->x = MUL_LONG( vec->x, 3 );
+          else if (subpixel_vert_3x)
+            vec->y = MUL_LONG( vec->y, 3 );
+          vec++;
+        }
+      }
+
+      // outline decomposing
+      DynStr str;
+      str.len = 0;
+      ensure_dynstr(&str);
+
+      FT_Outline_Decompose_inner(outline, &_dec_funcs, _dec_close, &str);
+      // printf("str: %d %s\n", str.len, str.buf);
+
+      if (subpixel_hori_3x || subpixel_vert_3x) {
+        // scale back
+        FT_Vector* vec = outline->points;
+        for (FT_UShort n = 0; n < outline->n_points; n++ ) {
+          if (subpixel_hori_3x)
+            vec->x = vec->x / 3;
+          else if (subpixel_vert_3x)
+            vec->y = vec->y / 3;
+          vec++;
+        }
+      }
+
+      if ( x_shift || y_shift )
+        FT_Outline_Translate( outline, -x_shift, -y_shift );
+
+      // rendering
+      // float offset_x = (float)atof(getenv("_X_ADV"));
+      // printf("offset: %f %s\n", offset_x, getenv("_X_ADV"));
+      unsigned int _width = bitmap->width;
+      unsigned int _rows = bitmap->rows;
+      if (!(subpixel_hori_3x || subpixel_vert_3x)) {
+        if (render_mode == FT_RENDER_MODE_LCD)
+          _width = bitmap->width / 3;
+        else if (render_mode == FT_RENDER_MODE_LCD_V)
+          _rows = bitmap->rows / 3;
+      }
+      Image image = zeno_render_path(str.buf, 
+        // mono or subpixel: todo FT_RENDER_MODE_LCD_V
+        render_mode == FT_RENDER_MODE_LCD && !(subpixel_hori_3x || subpixel_vert_3x), 
+        _width, _rows,
+        // slot->bitmap_left, slot->bitmap_top,
+        0., 0.
+      );
+      
+      free(str.buf);
+
+      // update bitmap
+      {
+        // printf("left top: %d/%d (%d/%d) %d/%d %d\n", slot->bitmap_left, image.left, slot->bitmap_top, image.top, bitmap->width, image.width, bitmap->pitch);
+        // slot->bitmap_left = image.left;
+        // slot->bitmap_top = image.top;
+        // bitmap->rows = image.height;
+        // bitmap->width = image.width * (render_mode == FT_RENDER_MODE_LCD ? 3 : 1);
+        // bitmap->pitch = (bitmap->width + 3) & ~3;
+        // printf("bitmap: %d %dx%d + %d,%d / %d %d/%dx%d (%d %d %d)\n\n",
+        //   image.data_len, image.width, image.height, image.left, image.top,
+        //   bitmap->buffer != NULL, bitmap->pitch, bitmap->width, bitmap->rows,
+        //   bitmap->num_grays, bitmap->pixel_mode, bitmap->palette_mode);
+
+        /* allocate new one */
+        if ( FT_ALLOC_MULT( bitmap->buffer, bitmap->rows, bitmap->pitch ) ) {
+          zeno_free_data(image.data, image.data_len, image.data_cap);
+          err = 'a';
+          goto Exit;
+        }
+
+        slot->internal->flags |= FT_GLYPH_OWN_BITMAP;
+      }
+
+      if (render_mode != FT_RENDER_MODE_LCD && render_mode != FT_RENDER_MODE_LCD_V &&
+          bitmap->pitch * bitmap->rows == image.data_len && bitmap->pitch == bitmap->width) {
+        // mono mode: directly copy is OK (pitch == width)
+        memcpy(bitmap->buffer, image.data, image.data_len);
+        zeno_free_data(image.data, image.data_len, image.data_cap);
+      } else if (render_mode != FT_RENDER_MODE_LCD && render_mode != FT_RENDER_MODE_LCD_V) {
+        FT_Byte* data = image.data;
+        FT_Byte* buffer = bitmap->buffer;
+
+        // just copy row-by-row
+        for (int y = 0; y < image.height && y < bitmap->rows; y++) {
+          memcpy(buffer, data, image.width);
+          data += image.width;
+          buffer += bitmap->pitch;
+        }
+   
+        zeno_free_data(image.data, image.data_len, image.data_cap);
+      } else if (subpixel_vert_3x) {
+        FT_Byte* data = image.data;
+        FT_Byte* buffer = bitmap->buffer;
+
+        // just copy row-by-row
+        for (int y = 0; y < image.height && y < bitmap->rows; y++) {
+          memcpy(buffer, data, image.width);
+          data += image.width;
+          buffer += bitmap->pitch;
+        }
+
+        zeno_free_data(image.data, image.data_len, image.data_cap);
+
+        if (1 && render_mode == FT_RENDER_MODE_LCD_V) {
+        // fir5 lcd filtering
+        data = malloc(bitmap->pitch * bitmap->rows);
+        memcpy(data, bitmap->buffer, bitmap->pitch * bitmap->rows);
+
+        // FT_Byte w[] = { 0x08, 0x4d, 0x56, 0x4d, 0x08 };
+        FT_Byte w[] = { 0x1f, 0x47, 0x6B, 0x47, 0x1f };
+        int sum = w[0] + w[1] + w[2] + w[3] + w[4];
+
+        buffer = bitmap->buffer;
+        FT_Byte* row = data;
+
+        for (int y = 0; y < bitmap->rows; y++) {
+          FT_Byte* src = row;
+          FT_Byte* buf = buffer;
+          for (int x = 0; x < bitmap->width; x++) {
+            FT_Byte p2 = y >= 2 ? src[x-2*bitmap->pitch] : 0;
+            FT_Byte p1 = y >= 1 ? src[x-1*bitmap->pitch] : 0;
+            FT_Byte n1 = y + 1 < bitmap->rows ? src[x+1*bitmap->pitch] : 0;
+            FT_Byte n2 = y + 2 < bitmap->rows ? src[x+2*bitmap->pitch] : 0;
+            int val = p2 * w[0] + p1 * w[1] + src[x] * w[2] + n1 * w[3] + n2 * w[4];
+            val = val / sum;
+            if (val > 255) val = 255;
+            buf[x] = (FT_Byte) val;
+            // buf[x] = (FT_Byte) 0;
+            // buf[x] = (FT_Byte) 255;
+          }
+          row += bitmap->pitch;
+          buffer += bitmap->pitch;
+        }
+
+        free(data);
+        }
+      } else if (1) {
+        FT_Byte* data = image.data;
+        FT_Byte* buffer = bitmap->buffer;
+
+        if (subpixel_hori_3x) {
+          // just copy row-by-row
+          for (int y = 0; y < image.height && y < bitmap->rows; y++) {
+            memcpy(buffer, data, image.width);
+            data += image.width;
+            buffer += bitmap->pitch;
+          }
+        } else {
+          int buf_step = render_mode == FT_RENDER_MODE_LCD ? 3 : 1;
+          int data_step = render_mode == FT_RENDER_MODE_LCD ? 4 : 1;
+
+          for (int y = 0; y < image.height && y < bitmap->rows; y++) {
+            FT_Byte* buf = buffer;
+            for (int x = 0; x < image.width && x < bitmap->width / buf_step; x++) {
+              // memcpy(buf, data, buf_step);
+              if (render_mode == FT_RENDER_MODE_LCD) {
+                buf[0] = data[0];
+                buf[1] = data[1];
+                buf[2] = data[2];
+                // buf[0] = data[2];
+                // buf[1] = data[1];
+                // buf[2] = data[0];
+              } else {
+                buf[0] = data[0];
+              }
+              buf += buf_step;
+              data += data_step;
+            }
+            buffer += bitmap->pitch;
+          }
+        }
+
+        zeno_free_data(image.data, image.data_len, image.data_cap);
+
+        // if (1) {
+        //   // shadow rendering
+        //   FT_Pos shadow_x = 16; // x/64
+        //   FT_Pos shadow_y = -16; // y/64
+        //   FT_Outline_Translate( outline, shadow_x, shadow_y );
+        //   x_shift += shadow_x;
+        //   y_shift += shadow_y;
+
+        //   DynStr str;
+        //   str.len = 0;
+        //   ensure_dynstr(&str);
+        //   FT_Outline_Decompose_inner(outline, &_dec_funcs, _dec_close, &str);
+        //   Image image = zeno_render_path(str.buf, render_mode == FT_RENDER_MODE_LCD, 0., 0., 0);
+        //   free(str.buf);
+
+        //   zeno_free_data(image.data, image.data_len, image.data_cap);
+        // }
+
+        if (1 && render_mode == FT_RENDER_MODE_LCD) {
+        // fir5 lcd filtering
+        data = malloc(bitmap->pitch * bitmap->rows);
+        memcpy(data, bitmap->buffer, bitmap->pitch * bitmap->rows);
+
+        // FT_Byte w[] = { 0x00, 0x4d, 0x66, 0x4d, 0x00 };
+        // FT_Byte w[] = { 0x00, 0x01, 0x01, 0x01, 0x00 };
+        // FT_Byte w[] = { 0x00, 0x01, 0x03, 0x02, 0x00 };
+        // FT_Byte w[] = { 0x00, 0x02, 0x03, 0x01, 0x00 };
+        // FT_Byte w[] = { 28, 56, 88, 56, 28 };
+        // FT_Byte w[] = { 0x00, 0x00, 0x01, 0x00, 0x00 };
+        // FT_Byte w[] = { 0x08, 0x4d, 0x56, 0x4d, 0x08 };
+        FT_Byte w[] = { 0x1f, 0x47, 0x6B, 0x47, 0x1f };
+        int sum = w[0] + w[1] + w[2] + w[3] + w[4];
+
+        FT_Byte* row = data;
+        buffer = bitmap->buffer;
+
+        for (int y = 0; y < bitmap->rows; y++) {
+          FT_Byte* src = row;
+          FT_Byte* buf = buffer;
+          for (int x = 0; x < bitmap->width; x++) {
+            FT_Byte p2 = x >= 2 ? src[x-2] : 0;
+            FT_Byte p1 = x >= 1 ? src[x-1] : 0;
+            FT_Byte n1 = x + 1 < bitmap->width ? src[x+1] : 0;
+            FT_Byte n2 = x + 2 < bitmap->width ? src[x+2] : 0;
+            int val = p2 * w[0] + p1 * w[1] + src[x] * w[2] + n1 * w[3] + n2 * w[4];
+            val = val / sum;
+            if (val > 255) val = 255;
+            buf[x] = (FT_Byte) val;
+            // buf[x] = (FT_Byte) 0;
+            // buf[x] = (FT_Byte) 255;
+          }
+          row += bitmap->pitch;
+          buffer += bitmap->pitch;
+        }
+
+        free(data);
+        }
+      } else {
+        // printf("glyph path: %s\n\n", str);
+        // printf("bitmap: %d %dx%d + %d,%d / %d %d/%dx%d (%d %d %d)\n\n",
+        //   image.data_len, image.width, image.height, image.left, image.top,
+        //   bitmap->buffer != NULL, bitmap->pitch, bitmap->width, bitmap->rows,
+        //   bitmap->num_grays, bitmap->pixel_mode, bitmap->palette_mode);
+        zeno_free_data(image.data, image.data_len, image.data_cap);
+        err = 'd';
+        goto Exit;
+      }
+
+      Ok:
+      if ( !error )
+      {
+        /* everything is fine; the glyph is now officially a bitmap */
+        slot->format = FT_GLYPH_FORMAT_BITMAP;
+      }
+      else if ( slot->internal->flags & FT_GLYPH_OWN_BITMAP )
+      {
+        FT_FREE( bitmap->buffer );
+        slot->internal->flags &= ~FT_GLYPH_OWN_BITMAP;
+      }
+
+      return error;
+
+      Exit:
+      // printf("error %c\n", err);
+    }
+
     error = FT_ERR( Cannot_Render_Glyph );
+
     while ( renderer )
     {
       error = renderer->render( renderer, slot, render_mode, NULL );
@@ -5019,6 +5577,43 @@
       return FT_THROW( Invalid_Argument );
 
     library = FT_FACE_LIBRARY( slot->face );
+
+    /*
+    if (0) {
+      FT_Error error = FT_Render_Glyph_Internal( library, slot, render_mode );
+
+      FT_Bitmap* bitmap = &slot->bitmap;
+      FT_Bool pixel_1 = (bitmap->pixel_mode == FT_PIXEL_MODE_LCD ||
+            bitmap->pixel_mode == FT_PIXEL_MODE_LCD_V ||
+           bitmap->pixel_mode == FT_PIXEL_MODE_GRAY);
+      if (!error && 1) {
+        int       height = (int)bitmap->rows;
+        int       width  = (int)bitmap->width;
+        int       pitch  = (int)bitmap->pitch;
+        FT_Byte*  origin = bitmap->buffer;
+
+        if ( pitch > 0 && height > 0 )
+          origin += pitch * (FT_Int)( height - 1 );
+
+        FT_Byte*  line = origin;
+        int       xx, yy, bb;
+        for ( ; height > 0; height--, line -= pitch ) {
+          for ( xx = 0; xx < width && xx < pitch; xx++ ) {
+            // line[xx] = 0;
+            // line[xx] = line[xx] > 224 ? 224 : line[xx];
+            // line[xx] = line[xx] > 100 ? 100 : line[xx];
+            bb = (int) line[xx];
+            bb = (int) (bb * 0.85);
+            line[xx] = (FT_Byte) bb;
+            // if (!pixel_1) line[xx] = 0;
+            //line[xx] = line[xx] > 0?255:0;
+          }
+        }
+      }
+
+      return error;
+    }
+    */
 
     return FT_Render_Glyph_Internal( library, slot, render_mode );
   }

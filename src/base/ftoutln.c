@@ -44,6 +44,14 @@
                         const FT_Outline_Funcs*  func_interface,
                         void*                    user )
   {
+    return FT_Outline_Decompose_inner(outline, func_interface, NULL, user);
+  }
+  FT_EXPORT_DEF( FT_Error )
+  FT_Outline_Decompose_inner( FT_Outline*        outline,
+                        const FT_Outline_Funcs*  func_interface,
+                        _Decompose_close         func_close,
+                        void*                    user )
+  {
 #undef  SCALED
 #define SCALED( x )  ( (x) * ( 1L << shift ) - delta )
 
@@ -302,6 +310,7 @@
       error = func_interface->line_to( &v_start, user );
 
     Close:
+      if (func_close != NULL) func_close(user);
       if ( error )
         goto Exit;
     }

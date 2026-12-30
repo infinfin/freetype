@@ -283,6 +283,7 @@
                        const FT_Span*  spans,
                        void*           target_ )   /* TOrigin* */
   {
+    //return;
     TOrigin*  target = (TOrigin*)target_;
 
     unsigned char*  dst_line = target->origin - y * target->pitch - 2;
@@ -291,15 +292,31 @@
 
 
     for ( ; count--; spans++ )
+    {
+      // https://aur.archlinux.org/cgit/aur.git/tree/?h=freetype2-macos
+      unsigned int inc0 = ( (unsigned int)spans->coverage * target->wght[0] + 85 ) >> 8;
+      unsigned int inc1 = ( (unsigned int)spans->coverage * target->wght[1] + 85 ) >> 8;
+      unsigned int inc2 = ( (unsigned int)spans->coverage * target->wght[2] + 85 ) >> 8;
+      unsigned int inc3 = ( (unsigned int)spans->coverage * target->wght[3] + 85 ) >> 8;
+      unsigned int inc4 = ( (unsigned int)spans->coverage * target->wght[4] + 85 ) >> 8;
+
       for ( dst = dst_line + (unsigned short)spans->x,
             w = spans->len; w--; dst++ )
       {
-        dst[0] += ( spans->coverage * target->wght[0] + 85 ) >> 8;
-        dst[1] += ( spans->coverage * target->wght[1] + 85 ) >> 8;
-        dst[2] += ( spans->coverage * target->wght[2] + 85 ) >> 8;
-        dst[3] += ( spans->coverage * target->wght[3] + 85 ) >> 8;
-        dst[4] += ( spans->coverage * target->wght[4] + 85 ) >> 8;
+        unsigned int val;
+
+        val = dst[0] + inc0;
+        dst[0] = (unsigned char)( val > 255 ? 255 : val );
+        val = dst[1] + inc1;
+        dst[1] = (unsigned char)( val > 255 ? 255 : val );
+        val = dst[2] + inc2;
+        dst[2] = (unsigned char)( val > 255 ? 255 : val );
+        val = dst[3] + inc3;
+        dst[3] = (unsigned char)( val > 255 ? 255 : val );
+        val = dst[4] + inc4;
+        dst[4] = (unsigned char)( val > 255 ? 255 : val );
       }
+    }
   }
 
 
@@ -387,15 +404,30 @@
 
 
     for ( ; count--; spans++ )
+    {
+      unsigned int inc0 = ( (unsigned int)spans->coverage * target->wght[0] + 85 ) >> 8;
+      unsigned int inc1 = ( (unsigned int)spans->coverage * target->wght[1] + 85 ) >> 8;
+      unsigned int inc2 = ( (unsigned int)spans->coverage * target->wght[2] + 85 ) >> 8;
+      unsigned int inc3 = ( (unsigned int)spans->coverage * target->wght[3] + 85 ) >> 8;
+      unsigned int inc4 = ( (unsigned int)spans->coverage * target->wght[4] + 85 ) >> 8;
+
       for ( dst = dst_line + (unsigned short)spans->x,
             w = spans->len; w--; dst++ )
       {
-        dst[        0] += ( spans->coverage * target->wght[0] + 85 ) >> 8;
-        dst[    pitch] += ( spans->coverage * target->wght[1] + 85 ) >> 8;
-        dst[2 * pitch] += ( spans->coverage * target->wght[2] + 85 ) >> 8;
-        dst[3 * pitch] += ( spans->coverage * target->wght[3] + 85 ) >> 8;
-        dst[4 * pitch] += ( spans->coverage * target->wght[4] + 85 ) >> 8;
+        unsigned int val;
+
+        val = dst[        0] + inc0;
+        dst[        0] = (unsigned char)( val > 255 ? 255 : val );
+        val = dst[    pitch] + inc1;
+        dst[    pitch] = (unsigned char)( val > 255 ? 255 : val );
+        val = dst[2 * pitch] + inc2;
+        dst[2 * pitch] = (unsigned char)( val > 255 ? 255 : val );
+        val = dst[3 * pitch] + inc3;
+        dst[3 * pitch] = (unsigned char)( val > 255 ? 255 : val );
+        val = dst[4 * pitch] + inc4;
+        dst[4 * pitch] = (unsigned char)( val > 255 ? 255 : val );
       }
+    }
   }
 
   static FT_Error
@@ -622,6 +654,10 @@
     if ( x_shift || y_shift )
       FT_Outline_Translate( outline, x_shift, y_shift );
 
+    int rounds = 0;
+    FT_Byte* prev_buf = NULL;
+    Render:
+
     if ( mode == FT_RENDER_MODE_NORMAL ||
          mode == FT_RENDER_MODE_LIGHT  )
     {
@@ -645,6 +681,42 @@
         error = ft_smooth_raster_lcd ( render, outline, bitmap );
       else if ( mode == FT_RENDER_MODE_LCD_V )
         error = ft_smooth_raster_lcdv( render, outline, bitmap );
+    }
+
+    if (0) {
+      if (!error && ++rounds == 1) {
+        // 1st round done
+
+        prev_buf = malloc(bitmap->pitch * bitmap->rows);
+        memcpy(prev_buf, bitmap->buffer, bitmap->pitch * bitmap->rows);
+        // if (FT_ALLOC_MULT( bitmap->buffer, bitmap->rows, bitmap->pitch ))
+        //   goto Exit;
+
+        FT_Pos shadow_x = 16; // x/64
+        FT_Pos shadow_y = -16; // y/64
+        FT_Outline_Translate( outline, shadow_x, shadow_y );
+        x_shift += shadow_x;
+        y_shift += shadow_y;
+
+        // go another round
+        goto Render;
+      }
+
+      if (!error) {
+        FT_Byte* curr = bitmap->buffer;
+        FT_Byte* prev = prev_buf;
+        for (int y = 0; y < bitmap->rows; y++) {
+          for (int x = 0; x < bitmap->pitch; x++) {
+            if (curr[x] < prev[x])
+              curr[x] = prev[x];
+          }
+          curr += bitmap->pitch;
+          prev += bitmap->pitch;
+        }
+      }
+
+      if (prev_buf) free(prev_buf);
+      // FT_FREE( bitmap->buffer );
     }
 
   Exit:

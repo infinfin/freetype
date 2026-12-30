@@ -251,6 +251,17 @@ endif
 ft2_deps = []
 common_ldflags = []
 
+libzeno_dep = cc.find_library('zeno',
+  dirs: ['zeno/target/release/'],
+  static: true,
+  required: true
+)
+ft2_deps += [libzeno_dep]
+
+m_dep = cc.find_library('m', required: false)
+if m_dep.found()
+  ft2_deps += [m_dep]
+endif
 
 # Correct compatibility version for OS x.
 #
